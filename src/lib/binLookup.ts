@@ -1,3 +1,4 @@
+import { getSessionToken } from './apiClient';
 import { revalidateParsedCardDraft, type ParsedCardDraft } from './cardParser';
 
 export interface BinMetadata {
@@ -35,16 +36,8 @@ export async function fetchBinMetadataBatch(
     return results;
   }
 
-  const { auth } = await import('./firebase');
-  const fbUser = auth.currentUser;
-  if (!fbUser) {
-    return results;
-  }
-
-  let token = '';
-  try {
-    token = await fbUser.getIdToken();
-  } catch {
+  const token = getSessionToken();
+  if (!token) {
     return results;
   }
 
