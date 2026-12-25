@@ -2,7 +2,7 @@
   "version": 2,
   "builds": [
     {
-      "src": "api/index.js",
+      "src": "api/handler.js",
       "use": "@vercel/node"
     },
     {
@@ -16,11 +16,11 @@
   "routes": [
     {
       "src": "/api$",
-      "dest": "/api/index.js"
+      "dest": "/api/handler.js"
     },
     {
       "src": "/api/(.*)",
-      "dest": "/api/index.js?__api_path=$1"
+      "dest": "/api/handler.js?__api_path=$1"
     },
     {
       "handle": "filesystem"

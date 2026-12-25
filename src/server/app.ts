@@ -572,6 +572,10 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '512kb' }));
 
 const FUNCTION_ENTRY_PATHS = new Set([
+  '/api/handler.js',
+  '/api/handler.js/',
+  '/api/handler',
+  '/api/handler/',
   '/api/index.js',
   '/api/index.js/',
   '/api/index',
@@ -580,39 +584,68 @@ const FUNCTION_ENTRY_PATHS = new Set([
   '/',
 ]);
 
+function sanitizeApiSubpath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/^\/+/, '')
+    .replace(/[\r\n\\]/g, '')
+    .replace(/^api\/+/, '');
+  if (cleaned.includes('..')) return null;
+  return cleaned;
+}
+
 app.use((req, _res, next) => {
   if (typeof req.url === 'string') {
     const qIdx = req.url.indexOf('?');
     const pathname = qIdx === -1 ? req.url : req.url.slice(0, qIdx);
     const search = qIdx === -1 ? '' : req.url.slice(qIdx + 1);
     const params = search ? new URLSearchParams(search) : null;
-    const rawApiPath = params?.get('__api_path');
+    const rawQueryApiPath = (req as { query?: Record<string, unknown> }).query?.__api_path;
+    const rawApiPath =
+      params?.get('__api_path') ??
+      (typeof rawQueryApiPath === 'string' ? rawQueryApiPath : undefined);
 
-    if (params && rawApiPath !== null && rawApiPath !== undefined) {
-      params.delete('__api_path');
-      const cleaned = rawApiPath
-        .replace(/^\/+/, '')
-        .replace(/[\r\n\\]/g, '')
-        .replace(/^api\/+/, '');
-      if (cleaned && !cleaned.includes('..')) {
-        const rest = params.toString();
-        req.url = rest ? `/api/${cleaned}?${rest}` : `/api/${cleaned}`;
-      } else if (!cleaned) {
-        const rest = params.toString();
-        req.url = rest ? `/api?${rest}` : '/api';
+    if (rawApiPath !== undefined) {
+      params?.delete('__api_path');
+      const cleaned = sanitizeApiSubpath(rawApiPath);
+      if (cleaned !== null) {
+        const rest = params ? params.toString() : '';
+        req.url = cleaned
+          ? rest
+            ? `/api/${cleaned}?${rest}`
+            : `/api/${cleaned}`
+          : rest
+            ? `/api?${rest}`
+            : '/api';
       }
     } else if (FUNCTION_ENTRY_PATHS.has(pathname)) {
-      const rawOrig =
-        req.headers['x-vercel-original-url'] ||
-        req.headers['x-forwarded-uri'] ||
-        req.headers['x-original-url'];
-      if (
-        typeof rawOrig === 'string' &&
-        (rawOrig === '/api' || rawOrig.startsWith('/api/') || rawOrig.startsWith('/api?')) &&
-        !rawOrig.includes('..') &&
-        !/[\r\n\\]/.test(rawOrig)
-      ) {
-        req.url = rawOrig;
+      const routeMatches = req.headers['x-now-route-matches'];
+      let matchedSubpath: string | null = null;
+      if (typeof routeMatches === 'string' && routeMatches.trim()) {
+        const matchParams = new URLSearchParams(routeMatches);
+        const cap = matchParams.get('1');
+        if (cap) matchedSubpath = sanitizeApiSubpath(cap);
+      }
+
+      if (matchedSubpath) {
+        const rest = params ? params.toString() : '';
+        req.url = rest
+          ? `/api/${matchedSubpath}?${rest}`
+          : `/api/${matchedSubpath}`;
+      } else {
+        const rawOrig =
+          req.headers['x-vercel-original-url'] ||
+          req.headers['x-forwarded-uri'] ||
+          req.headers['x-original-url'] ||
+          req.headers['x-invoke-path'];
+        if (
+          typeof rawOrig === 'string' &&
+          (rawOrig === '/api' || rawOrig.startsWith('/api/') || rawOrig.startsWith('/api?')) &&
+          !rawOrig.includes('..') &&
+          !/[\r\n\\]/.test(rawOrig)
+        ) {
+          req.url = rawOrig;
+        }
       }
     }
   }
@@ -622,8 +655,11 @@ app.use((req, _res, next) => {
 // Mount router under both `/api` and root `/` so it handles both
 // standard path requests and stripped serverless path requests
 app.use('/api', apiRouter);
-app.use('/api', (_req, res) => {
-  res.status(404).json({ error: 'API endpoint not found.' });
+app.use('/api', (req, res) => {
+  const safePath = (req.originalUrl || req.url || '').split('?')[0].slice(0, 120);
+  res.status(404).json({
+    error: `API endpoint not found (${req.method} ${safePath}).`,
+  });
 });
 app.use(apiRouter);
 
@@ -647,5 +683,8 @@ app.use(
   }
 );
 
-export default app;
+export default function handler(req: Request, res: Response) {
+  return app(req, res);
+}
+
 export { app, apiRouter };
